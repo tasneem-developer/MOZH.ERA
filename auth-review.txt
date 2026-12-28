@@ -1,0 +1,883 @@
+===== MOZH.ERA AUTH REVIEW =====
+
+
+===== app\Models\User.php =====
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
+
+class User extends Authenticatable
+{
+    use HasFactory, Notifiable;
+
+    protected $fillable = [
+        'name',
+        'phone',
+        'password',
+    ];
+
+    protected $hidden = [
+        'password',
+        'remember_token',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'password' => 'hashed',
+        ];
+    }
+
+    public function customBouquetDesigns()
+    {
+        return $this->hasMany(CustomBouquetDesign::class);
+    }
+
+    public function carts()
+    {
+        return $this->hasMany(Cart::class);
+    }
+
+    public function orders()
+    {
+        return $this->hasMany(Order::class);
+    }
+}
+
+
+
+===== app\Http\Controllers\AuthController.php =====
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\User;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+
+class AuthController extends Controller
+{
+    /**
+     * عرض صفحة تسجيل الدخول.
+     */
+    public function showLogin()
+    {
+        return view('auth.login');
+    }
+
+    /**
+     * تنفيذ تسجيل الدخول باستخدام رقم الهاتف.
+     */
+    public function login(Request $request)
+    {
+        $credentials = $request->validate([
+            'phone' => [
+                'required',
+                'string',
+                'regex:/^[0-9]{9}$/',
+            ],
+            'password' => ['required', 'string'],
+        ], [
+            'phone.required' => 'يرجى إدخال رقم الهاتف.',
+            'phone.regex' => 'يجب إدخال 9 أرقام فقط.',
+            'password.required' => 'يرجى إدخال كلمة المرور.',
+        ]);
+
+        // إضافة مفتاح الدولة إلى رقم الهاتف.
+        $credentials['phone'] = '+967' . $credentials['phone'];
+
+        // قراءة حالة خيار تذكرني.
+        $remember = $request->boolean('remember');
+
+        // التحقق من بيانات المستخدم.
+        if (Auth::attempt($credentials, $remember)) {
+
+            $request->session()->regenerate();
+
+            if (Auth::user()->role === 'admin') {
+                return redirect()->route('admin.dashboard');
+            }
+
+            return redirect()->route('home');
+        }
+
+        return back()
+            ->withErrors([
+                'phone' => 'رقم الهاتف أو كلمة المرور غير صحيحة.',
+            ])
+            ->onlyInput('phone');
+    }
+
+    /**
+     * عرض صفحة إنشاء الحساب.
+     */
+    public function showRegister()
+    {
+        return view('auth.register');
+    }
+
+    /**
+     * إنشاء حساب عميل جديد.
+     */
+    public function register(Request $request)
+    {
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+
+            'phone' => [
+                'required',
+                'string',
+                'regex:/^[0-9]{9}$/',
+            ],
+
+            'password' => [
+                'required',
+                'string',
+                'min:8',
+                'confirmed',
+            ],
+        ], [
+            'name.required' => 'يرجى إدخال الاسم.',
+            'name.max' => 'الاسم طويل جدًا.',
+
+            'phone.required' => 'يرجى إدخال رقم الهاتف.',
+            'phone.regex' => 'يجب إدخال 9 أرقام فقط.',
+
+            'password.required' => 'يرجى إدخال كلمة المرور.',
+            'password.min' => 'يجب أن تتكون كلمة المرور من 8 أحرف على الأقل.',
+            'password.confirmed' => 'تأكيد كلمة المرور غير متطابق.',
+        ]);
+
+        // إضافة مفتاح الدولة إلى الرقم.
+        $fullPhone = '+967' . $data['phone'];
+
+        // التأكد من أن رقم الهاتف غير مسجل مسبقًا.
+        if (User::where('phone', $fullPhone)->exists()) {
+            return back()
+                ->withErrors([
+                    'phone' => 'رقم الهاتف مسجل مسبقًا.',
+                ])
+                ->withInput();
+        }
+
+        // إنشاء حساب العميل.
+        $user = User::create([
+            'name' => $data['name'],
+            'phone' => $fullPhone,
+            'password' => $data['password'],
+        ]);
+
+        // تسجيل دخول العميل بعد إنشاء الحساب.
+        Auth::login($user);
+
+        $request->session()->regenerate();
+
+        return redirect()->route('home');
+    }
+
+    /**
+     * تسجيل الخروج.
+     */
+    public function logout(Request $request)
+    {
+        Auth::logout();
+
+        $request->session()->invalidate();
+
+        $request->session()->regenerateToken();
+
+        return redirect()->route('login');
+    }
+}
+
+
+
+===== routes\web.php =====
+<?php
+
+use Illuminate\Support\Facades\Route;
+
+use App\Http\Controllers\HomeController;
+use App\Http\Controllers\ProductController;
+use App\Http\Controllers\CartController;
+use App\Http\Controllers\CustomBouquetController;
+use App\Http\Controllers\CheckoutController;
+use App\Http\Controllers\OrderController;
+use App\Http\Controllers\ContactController;
+use App\Http\Controllers\AuthController;
+
+use App\Http\Controllers\Admin\WrappingTypeController;
+use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\ProductController as AdminProductController;
+use App\Http\Controllers\Admin\CategoryController as AdminCategoryController;
+use App\Http\Controllers\Admin\WrappingColorController;
+use App\Http\Controllers\Admin\OrderController as AdminOrderController;
+use App\Http\Controllers\Admin\ColorController;
+
+
+// Home
+Route::get('/', [HomeController::class, 'index'])->name('home');
+
+
+// Products
+Route::get('/products', [ProductController::class, 'index'])->name('products.index');
+Route::get('/products/{product}', [ProductController::class, 'show'])->name('products.show');
+
+
+// Contact
+Route::get('/contact', [ContactController::class, 'create'])->name('contact.create');
+Route::post('/contact', [ContactController::class, 'store'])->name('contact.store');
+
+
+// Authentication
+Route::middleware('guest')->group(function () {
+
+    Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
+    Route::post('/login', [AuthController::class, 'login'])->name('login.store');
+
+    Route::get('/register', [AuthController::class, 'showRegister'])->name('register');
+    Route::post('/register', [AuthController::class, 'register'])->name('register.store');
+
+});
+
+Route::post('/logout', [AuthController::class, 'logout'])
+    ->middleware('auth')
+    ->name('logout');
+
+
+// Customer
+Route::middleware('auth')->group(function () {
+
+    // Cart
+    Route::get('/cart', [CartController::class, 'index'])->name('cart.index');
+    Route::post('/cart', [CartController::class, 'store'])->name('cart.store');
+    Route::patch('/cart/{cartItem}', [CartController::class, 'update'])->name('cart.update');
+    Route::delete('/cart/{cartItem}', [CartController::class, 'destroy'])->name('cart.destroy');
+
+    // Custom Bouquet
+    Route::get('/custom-bouquet', [CustomBouquetController::class, 'create'])->name('custom-bouquet.create');
+    Route::post('/custom-bouquet', [CustomBouquetController::class, 'store'])->name('custom-bouquet.store');
+
+    // Checkout
+    Route::get('/checkout', [CheckoutController::class, 'index'])->name('checkout.index');
+    Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
+
+    // Customer Orders
+    Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
+    Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');
+});
+
+
+// Admin
+Route::middleware(['auth', 'admin'])
+    ->prefix('admin')
+    ->name('admin.')
+    ->group(function () {
+
+        // Dashboard
+        Route::get('/dashboard', [DashboardController::class, 'index'])
+            ->name('dashboard');
+
+        // Products
+        Route::resource('products', AdminProductController::class);
+
+        // Categories
+        Route::resource('categories', AdminCategoryController::class);
+
+        // Wrapping Settings - One Page
+        Route::get('/wrapping', [WrappingTypeController::class, 'index'])
+            ->name('wrapping.index');
+
+
+
+// داخل مجموعة admin
+
+Route::get('/wrapping', [WrappingTypeController::class, 'index'])
+    ->name('wrapping.index');
+
+Route::get('/wrapping/create', [WrappingTypeController::class, 'create'])
+    ->name('wrapping.create');
+
+Route::post('/wrapping', [WrappingTypeController::class, 'store'])
+    ->name('wrapping.store');
+
+Route::get('/wrapping/{wrappingType}/edit', [WrappingTypeController::class, 'edit'])
+    ->name('wrapping.edit');
+
+Route::put('/wrapping/{wrappingType}', [WrappingTypeController::class, 'update'])
+    ->name('wrapping.update');
+
+Route::delete('/wrapping/{wrappingType}', [WrappingTypeController::class, 'destroy'])
+    ->name('wrapping.destroy');
+
+Route::patch('/wrapping/{wrappingType}/activate', [
+    WrappingTypeController::class,
+    'activate'
+])->name('wrapping.activate');
+
+        // Orders
+        Route::resource('orders', AdminOrderController::class)
+            ->only(['index', 'show', 'update']);
+
+            Route::patch('/categories/{category}/toggle-status',
+    [AdminCategoryController::class, 'toggleStatus']
+)->name('categories.toggle-status');
+
+Route::patch('/products/{product}/toggle-status',
+    [AdminProductController::class, 'toggleStatus']
+)->name('products.toggle-status');
+
+
+
+
+Route::get('/colors', [ColorController::class, 'index'])
+    ->name('colors.index');
+
+Route::post('/colors', [ColorController::class, 'store'])
+    ->name('colors.store');
+
+Route::put('/colors/{color}', [ColorController::class, 'update'])
+    ->name('colors.update');
+
+Route::patch('/colors/{color}/toggle-status', [ColorController::class, 'toggleStatus'])
+    ->name('colors.toggle-status');
+    });
+
+
+
+===== config\auth.php =====
+<?php
+
+use App\Models\User;
+
+return [
+
+    /*
+    |--------------------------------------------------------------------------
+    | Authentication Defaults
+    |--------------------------------------------------------------------------
+    |
+    | This option defines the default authentication "guard" and password
+    | reset "broker" for your application. You may change these values
+    | as required, but they're a perfect start for most applications.
+    |
+    */
+
+    'defaults' => [
+        'guard' => env('AUTH_GUARD', 'web'),
+        'passwords' => env('AUTH_PASSWORD_BROKER', 'users'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Authentication Guards
+    |--------------------------------------------------------------------------
+    |
+    | Next, you may define every authentication guard for your application.
+    | Of course, a great default configuration has been defined for you
+    | which utilizes session storage plus the Eloquent user provider.
+    |
+    | All authentication guards have a user provider, which defines how the
+    | users are actually retrieved out of your database or other storage
+    | system used by the application. Typically, Eloquent is utilized.
+    |
+    | Supported: "session"
+    |
+    */
+
+    'guards' => [
+        'web' => [
+            'driver' => 'session',
+            'provider' => 'users',
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | User Providers
+    |--------------------------------------------------------------------------
+    |
+    | All authentication guards have a user provider, which defines how the
+    | users are actually retrieved out of your database or other storage
+    | system used by the application. Typically, Eloquent is utilized.
+    |
+    | If you have multiple user tables or models you may configure multiple
+    | providers to represent the model / table. These providers may then
+    | be assigned to any extra authentication guards you have defined.
+    |
+    | Supported: "database", "eloquent"
+    |
+    */
+
+    'providers' => [
+        'users' => [
+            'driver' => 'eloquent',
+            'model' => env('AUTH_MODEL', User::class),
+        ],
+
+        // 'users' => [
+        //     'driver' => 'database',
+        //     'table' => 'users',
+        // ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Resetting Passwords
+    |--------------------------------------------------------------------------
+    |
+    | These configuration options specify the behavior of Laravel's password
+    | reset functionality, including the table utilized for token storage
+    | and the user provider that is invoked to actually retrieve users.
+    |
+    | The expiry time is the number of minutes that each reset token will be
+    | considered valid. This security feature keeps tokens short-lived so
+    | they have less time to be guessed. You may change this as needed.
+    |
+    | The throttle setting is the number of seconds a user must wait before
+    | generating more password reset tokens. This prevents the user from
+    | quickly generating a very large amount of password reset tokens.
+    |
+    */
+
+    'passwords' => [
+        'users' => [
+            'provider' => 'users',
+            'table' => env('AUTH_PASSWORD_RESET_TOKEN_TABLE', 'password_reset_tokens'),
+            'expire' => 60,
+            'throttle' => 60,
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Password Confirmation Timeout
+    |--------------------------------------------------------------------------
+    |
+    | Here you may define the number of seconds before a password confirmation
+    | window expires and users are asked to re-enter their password via the
+    | confirmation screen. By default, the timeout lasts for three hours.
+    |
+    */
+
+    'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
+
+];
+
+
+===== AUTH VIEWS =====
+
+===== E:\Laravel needs\MOZHERA\resources\views\auth\login.blade.php =====
+
+@extends('layouts.guest')
+
+@section('title', 'تسجيل الدخول')
+
+@section('heading', 'مرحبًا بعودتك')
+
+@section('subheading', 'سجّل الدخول لمتابعة طلباتك وتصاميمك.')
+
+@section('content')
+
+<form action="{{ route('login.store') }}" method="POST" class="auth-form">
+    @csrf
+
+    {{-- Phone Field --}}
+    <div class="auth-field">
+        <label for="phone">رقم الهاتف</label>
+
+        <div class="auth-input-wrap phone-input-wrap">
+            <span class="phone-country-code" dir="ltr">+967</span>
+
+            <input
+                type="tel"
+                id="phone"
+                name="phone"
+                maxlength="9"
+                minlength="9"
+                inputmode="numeric"
+                pattern="[0-9]{9}"
+                placeholder="أدخل 9 أرقام فقط"
+                value="{{ old('phone') }}"
+                autocomplete="tel-national"
+                dir="ltr"
+                required
+            >
+        </div>
+
+        @error('phone')
+            <span class="auth-field-error">{{ $message }}</span>
+        @enderror
+    </div>
+
+    {{-- Password Field --}}
+    <div class="auth-field">
+        <label for="password">كلمة المرور</label>
+
+        <div class="auth-input-wrap">
+
+            <span class="auth-input-icon">
+                <svg viewBox="0 0 24 24">
+                    <rect x="5" y="10" width="14" height="11" rx="2"></rect>
+                    <path d="M8 10V7a4 4 0 0 1 8 0v3"></path>
+                </svg>
+            </span>
+
+            <input
+                type="password"
+                id="password"
+                name="password"
+                placeholder="أدخل كلمة المرور"
+                autocomplete="current-password"
+                required
+            >
+
+            <button
+                type="button"
+                class="password-toggle"
+                id="togglePassword"
+                aria-label="إظهار كلمة المرور"
+                aria-pressed="false"
+            >
+                <svg class="eye-open" viewBox="0 0 24 24">
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+
+                <svg class="eye-closed" viewBox="0 0 24 24">
+                    <path d="m3 3 18 18"></path>
+                    <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"></path>
+                    <path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a15 15 0 0 1-3 3.8"></path>
+                    <path d="M6.2 6.2C3.5 8 2 12 2 12s3.5 7 10 7a10 10 0 0 0 3.1-.5"></path>
+                </svg>
+            </button>
+
+        </div>
+
+        @error('password')
+            <span class="auth-field-error">{{ $message }}</span>
+        @enderror
+    </div>
+
+    {{-- Remember Me --}}
+    <div class="auth-form-options">
+        <label class="auth-checkbox">
+            <input type="checkbox" name="remember" value="1">
+            <span>تذكرني</span>
+        </label>
+    </div>
+
+    {{-- Submit --}}
+    <button type="submit" class="auth-button">
+        <span>تسجيل الدخول</span>
+
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 12h14M13 6l6 6-6 6"></path>
+        </svg>
+    </button>
+
+</form>
+
+<div class="auth-footer">
+    ليس لديك حساب؟
+    <a href="{{ route('register') }}">إنشاء حساب جديد</a>
+</div>
+
+<script>
+    const passwordInput = document.getElementById('password');
+    const togglePassword = document.getElementById('togglePassword');
+
+    togglePassword.addEventListener('click', function () {
+
+        const isPasswordHidden = passwordInput.type === 'password';
+
+        passwordInput.type = isPasswordHidden ? 'text' : 'password';
+
+        this.classList.toggle('is-visible', isPasswordHidden);
+
+        this.setAttribute(
+            'aria-label',
+            isPasswordHidden ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'
+        );
+
+        this.setAttribute('aria-pressed', String(isPasswordHidden));
+    });
+</script>
+
+@endsection
+
+
+===== E:\Laravel needs\MOZHERA\resources\views\auth\register.blade.php =====
+
+@extends('layouts.guest')
+
+@section('title', 'إنشاء حساب')
+
+@section('heading', 'أهلًا بك في مزهرة')
+
+@section('subheading', 'أنشئي حسابك وابدئي رحلتك معنا.')
+
+@section('content')
+
+<form action="{{ route('register.store') }}" method="POST" class="auth-form auth-form-grid">
+    @csrf
+
+    <div class="auth-field auth-field-full">
+        <label for="name">الاسم الكامل</label>
+
+        <div class="auth-input-wrap">
+            <span class="auth-input-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="8" r="4"></circle>
+                    <path d="M4 21a8 8 0 0 1 16 0"></path>
+                </svg>
+            </span>
+
+            <input
+                type="text"
+                id="name"
+                name="name"
+                value="{{ old('name') }}"
+                placeholder="أدخل الاسم الكامل"
+                autocomplete="name"
+                class="{{ $errors->has('name') ? 'is-invalid' : '' }}"
+                required
+            >
+        </div>
+
+        @error('name')
+            <span class="auth-field-error">{{ $message }}</span>
+        @enderror
+    </div>
+  {{-- Phone Field --}}
+    <div class="auth-field">
+        <label for="phone">رقم الهاتف</label>
+
+        <div class="auth-input-wrap phone-input-wrap">
+            <span class="phone-country-code" dir="ltr">+967</span>
+
+            <input
+                type="tel"
+                id="phone"
+                name="phone"
+                maxlength="9"
+                minlength="9"
+                inputmode="numeric"
+                pattern="[0-9]{9}"
+                placeholder="أدخل 9 أرقام فقط"
+                value="{{ old('phone') }}"
+                autocomplete="tel-national"
+                dir="ltr"
+                required
+            >
+        </div>
+
+        @error('phone')
+            <span class="auth-field-error">{{ $message }}</span>
+        @enderror
+    </div>
+   <div class="auth-field">
+    <label for="password">كلمة المرور</label>
+
+    <div class="auth-input-wrap">
+
+        <span class="auth-input-icon">
+            <svg viewBox="0 0 24 24">
+                <rect x="5" y="10" width="14" height="11" rx="2"></rect>
+                <path d="M8 10V7a4 4 0 0 1 8 0v3"></path>
+            </svg>
+        </span>
+
+        <input
+            type="password"
+            id="password"
+            name="password"
+            placeholder="أدخل كلمة المرور"
+            autocomplete="current-password"
+            required
+        >
+
+        <button
+            type="button"
+            class="password-toggle"
+            id="togglePassword"
+            aria-label="إظهار كلمة المرور"
+            aria-pressed="false"
+        >
+            <svg class="eye-open" viewBox="0 0 24 24">
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+
+            <svg class="eye-closed" viewBox="0 0 24 24">
+                <path d="m3 3 18 18"></path>
+                <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"></path>
+                <path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a15 15 0 0 1-3 3.8"></path>
+                <path d="M6.2 6.2C3.5 8 2 12 2 12s3.5 7 10 7a10 10 0 0 0 3.1-.5"></path>
+            </svg>
+        </button>
+
+    </div>
+
+    @error('password')
+        <span class="auth-field-error">{{ $message }}</span>
+    @enderror
+</div>
+
+    <div class="auth-field">
+        <label for="password_confirmation">تأكيد كلمة المرور</label>
+
+        <div class="auth-input-wrap">
+            <span class="auth-input-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="4" y="10" width="16" height="11" rx="2.5"></rect>
+                    <path d="M8 10V7a4 4 0 0 1 8 0v3"></path>
+                    <path d="m9 15 2 2 4-4"></path>
+                </svg>
+            </span>
+
+            <input
+                type="password"
+                id="password_confirmation"
+                name="password_confirmation"
+                placeholder="أعيد إدخال كلمة المرور"
+                autocomplete="new-password"
+                class="{{ $errors->has('password_confirmation') ? 'is-invalid' : '' }}"
+                required
+            >
+        </div>
+
+        @error('password_confirmation')
+            <span class="auth-field-error">{{ $message }}</span>
+        @enderror
+    </div>
+
+    <button type="submit" class="auth-button auth-field-full">
+        <span>إنشاء حسابي</span>
+
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 12h14M13 6l6 6-6 6"></path>
+        </svg>
+    </button>
+
+</form>
+
+<div class="auth-footer">
+    لديك حساب بالفعل؟
+    <a href="{{ route('login') }}">تسجيل الدخول</a>
+</div>
+<script>
+    const passwordInput = document.getElementById('password');
+    const togglePassword = document.getElementById('togglePassword');
+
+    togglePassword.addEventListener('click', function () {
+
+        const isPasswordHidden = passwordInput.type === 'password';
+
+        passwordInput.type = isPasswordHidden ? 'text' : 'password';
+
+        this.classList.toggle('is-visible', isPasswordHidden);
+
+        this.setAttribute(
+            'aria-label',
+            isPasswordHidden ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'
+        );
+
+        this.setAttribute('aria-pressed', String(isPasswordHidden));
+    });
+</script>
+@endsection
+
+
+===== USER MIGRATIONS =====
+
+===== 0001_01_01_000000_create_users_table.php =====
+
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('users', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->string('phone', 20)->unique();
+            $table->string('password');
+            $table->enum('role', ['customer', 'admin'])->default('customer');
+            $table->rememberToken();
+            $table->timestamps();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('users');
+    }
+};
+
+
+===== ROUTE LIST =====
+
+  GET|HEAD        / ...................................................................... home GǦ HomeController@index
+  GET|HEAD        admin/categories ........................... admin.categories.index GǦ Admin\CategoryController@index
+  POST            admin/categories ........................... admin.categories.store GǦ Admin\CategoryController@store
+  GET|HEAD        admin/categories/create .................. admin.categories.create GǦ Admin\CategoryController@create
+  GET|HEAD        admin/categories/{category} .................. admin.categories.show GǦ Admin\CategoryController@show
+  PUT|PATCH       admin/categories/{category} .............. admin.categories.update GǦ Admin\CategoryController@update
+  DELETE          admin/categories/{category} ............ admin.categories.destroy GǦ Admin\CategoryController@destroy
+  GET|HEAD        admin/categories/{category}/edit ............. admin.categories.edit GǦ Admin\CategoryController@edit
+  PATCH           admin/categories/{category}/toggle-status admin.categories.toggle-status GǦ Admin\CategoryControllerGǪ
+  GET|HEAD        admin/colors ...................................... admin.colors.index GǦ Admin\ColorController@index
+  POST            admin/colors ...................................... admin.colors.store GǦ Admin\ColorController@store
+  PUT             admin/colors/{color} ............................ admin.colors.update GǦ Admin\ColorController@update
+  PATCH           admin/colors/{color}/toggle-status . admin.colors.toggle-status GǦ Admin\ColorController@toggleStatus
+  GET|HEAD        admin/dashboard .................................. admin.dashboard GǦ Admin\DashboardController@index
+  GET|HEAD        admin/orders ...................................... admin.orders.index GǦ Admin\OrderController@index
+  GET|HEAD        admin/orders/{order} ................................ admin.orders.show GǦ Admin\OrderController@show
+  PUT|PATCH       admin/orders/{order} ............................ admin.orders.update GǦ Admin\OrderController@update
+  GET|HEAD        admin/products ................................ admin.products.index GǦ Admin\ProductController@index
+  POST            admin/products ................................ admin.products.store GǦ Admin\ProductController@store
+  GET|HEAD        admin/products/create ....................... admin.products.create GǦ Admin\ProductController@create
+  GET|HEAD        admin/products/{product} ........................ admin.products.show GǦ Admin\ProductController@show
+  PUT|PATCH       admin/products/{product} .................... admin.products.update GǦ Admin\ProductController@update
+  DELETE          admin/products/{product} .................. admin.products.destroy GǦ Admin\ProductController@destroy
+  GET|HEAD        admin/products/{product}/edit ................... admin.products.edit GǦ Admin\ProductController@edit
+  PATCH           admin/products/{product}/toggle-status admin.products.toggle-status GǦ Admin\ProductController@togglGǪ
+  GET|HEAD        admin/wrapping ........................... admin.wrapping.index GǦ Admin\WrappingTypeController@index
+  POST            admin/wrapping ........................... admin.wrapping.store GǦ Admin\WrappingTypeController@store
+  GET|HEAD        admin/wrapping/create .................. admin.wrapping.create GǦ Admin\WrappingTypeController@create
+  PUT             admin/wrapping/{wrappingType} .......... admin.wrapping.update GǦ Admin\WrappingTypeController@update
+  DELETE          admin/wrapping/{wrappingType} ........ admin.wrapping.destroy GǦ Admin\WrappingTypeController@destroy
+  PATCH           admin/wrapping/{wrappingType}/activate admin.wrapping.activate GǦ Admin\WrappingTypeController@activGǪ
+  GET|HEAD        admin/wrapping/{wrappingType}/edit ......... admin.wrapping.edit GǦ Admin\WrappingTypeController@edit
+  GET|HEAD        cart ............................................................. cart.index GǦ CartController@index
+  POST            cart ............................................................. cart.store GǦ CartController@store
+  PATCH           cart/{cartItem} ................................................ cart.update GǦ CartController@update
+  DELETE          cart/{cartItem} .............................................. cart.destroy GǦ CartController@destroy
+  GET|HEAD        checkout ................................................. checkout.index GǦ CheckoutController@index
+  POST            checkout ................................................. checkout.store GǦ CheckoutController@store
+  GET|HEAD        contact .................................................. contact.create GǦ ContactController@create
+  POST            contact .................................................... contact.store GǦ ContactController@store
+  GET|HEAD        custom-bouquet .............................. custom-bouquet.create GǦ CustomBouquetController@create
+  POST            custom-bouquet ................................ custom-bouquet.store GǦ CustomBouquetController@store
+  GET|HEAD        login ............................................................. login GǦ AuthController@showLogin
+  POST            login ........................................................... login.store GǦ AuthController@login
+  POST            logout .............................................................. logout GǦ AuthController@logout
+  GET|HEAD        orders ........................................................ orders.index GǦ OrderController@index
+  GET|HEAD        orders/{order} .................................................. orders.show GǦ OrderController@show
+  GET|HEAD        products .................................................. products.index GǦ ProductController@index
+  GET|HEAD        products/{product} .......................................... products.show GǦ ProductController@show
+  GET|HEAD        register .................................................... register GǦ AuthController@showRegister
+  POST            register .................................................. register.store GǦ AuthController@register
+
+                                                                                                   Showing [51] routes
+

@@ -1,0 +1,118 @@
+<?php
+
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Models\Order;
+use App\Models\Product;
+use App\Models\User;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+
+class DashboardController extends Controller
+{
+    public function index()
+    {
+        // الإحصائيات الأساسية
+        $stats = [
+            'products' => Product::count(),
+
+            'activeProducts' => Product::where('is_active', true)->count(),
+
+            'customers' => User::where('role', 'customer')->count(),
+
+            'orders' => Order::count(),
+
+            'pendingOrders' => Order::where('order_status', 'pending')->count(),
+
+            'completedOrders' => Order::where('order_status', 'completed')->count(),
+
+            'categories' => DB::table('categories')->count(),
+
+            'messages' => DB::table('contact_messages')->count(),
+
+            'sales' => Order::where('payment_status', 'paid')
+                ->where('order_status', '!=', 'cancelled')
+                ->sum('total_amount'),
+        ];
+
+        // المبيعات خلال آخر ستة أشهر
+        $startMonth = now()->startOfMonth()->subMonths(5);
+
+        $salesRecords = Order::query()
+            ->selectRaw("DATE_FORMAT(created_at, '%Y-%m') as month, SUM(total_amount) as total")
+            ->where('payment_status', 'paid')
+            ->where('order_status', '!=', 'cancelled')
+            ->where('created_at', '>=', $startMonth)
+            ->groupBy('month')
+            ->pluck('total', 'month');
+
+        $monthlySales = [
+            'labels' => [],
+            'values' => [],
+        ];
+
+        for ($i = 0; $i < 6; $i++) {
+            $month = $startMonth->copy()->addMonths($i);
+            $key = $month->format('Y-m');
+
+            $monthlySales['labels'][] = $month->format('m/Y');
+            $monthlySales['values'][] = (float) ($salesRecords[$key] ?? 0);
+        }
+
+        // توزيع الطلبات حسب الحالة
+        $statusRecords = Order::query()
+            ->select('order_status', DB::raw('COUNT(*) as total'))
+            ->groupBy('order_status')
+            ->pluck('total', 'order_status');
+
+        $statusNames = [
+            'pending' => 'قيد الانتظار',
+            'confirmed' => 'تم التأكيد',
+            'preparing' => 'قيد التجهيز',
+            'ready' => 'جاهز للاستلام',
+            'completed' => 'مكتمل',
+            'cancelled' => 'ملغي',
+        ];
+
+        $orderStatuses = [
+            'labels' => [],
+            'values' => [],
+        ];
+
+        foreach ($statusNames as $status => $label) {
+            $orderStatuses['labels'][] = $label;
+            $orderStatuses['values'][] = (int) ($statusRecords[$status] ?? 0);
+        }
+
+        // المنتجات الأكثر طلبًا
+       $topProducts = DB::table('order_items')
+    ->join('orders', 'order_items.order_id', '=', 'orders.id')
+    ->select(
+        'order_items.product_name',
+        DB::raw('SUM(order_items.quantity) as total_quantity'),
+        DB::raw('SUM(order_items.subtotal) as total_sales')
+    )
+    ->where('orders.order_status', '!=', 'cancelled')
+    ->whereNotNull('order_items.product_name')
+    ->where('order_items.product_name', '!=', '')
+    ->groupBy('order_items.product_name')
+    ->orderByDesc('total_quantity')
+    ->limit(5)
+    ->get();
+
+        // أحدث الطلبات
+        $latestOrders = Order::with('user')
+            ->latest()
+            ->take(7)
+            ->get();
+
+        return view('admin.dashboard', compact(
+            'stats',
+            'monthlySales',
+            'orderStatuses',
+            'topProducts',
+            'latestOrders'
+        ));
+    }
+}
