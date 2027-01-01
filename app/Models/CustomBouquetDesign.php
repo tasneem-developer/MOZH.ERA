@@ -31,7 +31,7 @@ class CustomBouquetDesign extends Model
 
     public function flowers(): HasMany
     {
-        return $this->hasMany(CustomBouquetFlower::class);
+        return $this->hasMany(CustomBouquetFlower::class, 'design_id');
     }
 
     public function wrappingColor()

@@ -6,9 +6,6 @@ use Illuminate\Http\Request;
 
 use App\Models\Cart;
 use App\Models\Order;
-use App\Models\OrderItem;
-use App\Models\Product;
-use App\Models\ProductVariant;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -21,7 +18,7 @@ class CheckoutController extends Controller
         $cart = Cart::where('user_id', Auth::id())
             ->with([
                 'items.product',
-                'items.productVariant',
+                'items.productVariant.productColor.color',
                 'items.customDesign.flowers',
             ])
             ->firstOrFail();
@@ -46,10 +43,10 @@ class CheckoutController extends Controller
             $cart = Cart::where('user_id', Auth::id())
                 ->with([
                     'items.product',
-                    'items.productVariant.product',
-                    'items.productVariant.color',
-                    'items.productVariant.size',
-                    'items.customDesign.flowers',
+                    'items.productVariant.productColor.product',
+                    'items.productVariant.productColor.color',
+                    'items.customDesign.flowers.flowerVariant.productColor.product',
+                    'items.customDesign.flowers.flowerVariant.productColor.color',
                 ])
                 ->lockForUpdate()
                 ->firstOrFail();
@@ -72,16 +69,19 @@ class CheckoutController extends Controller
             ]);
 
             foreach ($cart->items as $cartItem) {
-
-            if (
-    (bool) $cartItem->product === (bool) $cartItem->customDesign
-) {
-    abort(422, 'يوجد عنصر غير صالح في السلة.');
-}
                 $quantity = $cartItem->quantity;
                 $product = $cartItem->product;
                 $variant = $cartItem->productVariant;
                 $design = $cartItem->customDesign;
+
+                if (
+                    (bool) $product === (bool) $design ||
+                    ($design && $variant) ||
+                    ($product?->product_type === 'bouquet' && $variant) ||
+                    ($product?->product_type === 'single' && !$variant)
+                ) {
+                    abort(422, 'يوجد عنصر غير صالح في السلة.');
+                }
 
                 // الوردة المفردة
                 if ($product && $product->product_type === 'single') {
@@ -90,7 +90,7 @@ class CheckoutController extends Controller
                         !$product->is_active ||
                         !$variant ||
                         !$variant->is_available ||
-                        $variant->product_id != $product->id
+                        $variant->productColor?->product_id != $product->id
                     ) {
                         abort(422, 'إحدى الورود في السلة لم تعد متاحة.');
                     }
@@ -111,7 +111,7 @@ class CheckoutController extends Controller
                     $item->components()->create([
                         'flower_name' => $product->name,
                         'color_name' => $variant->color->name,
-                        'size_name' => $variant->size->name,
+                        'size_name' => $variant->size,
                         'unit_price' => $unitPrice,
                         'quantity' => 1,
                         'subtotal' => $unitPrice,
@@ -127,9 +127,8 @@ class CheckoutController extends Controller
 
 
 $product->loadMissing([
-    'bouquetItems.flowerVariant.product',
-    'bouquetItems.flowerVariant.color',
-    'bouquetItems.flowerVariant.size',
+    'bouquetItems.flowerVariant.productColor.product',
+    'bouquetItems.flowerVariant.productColor.color',
 ]);
 
 if (is_null($product->price) || $product->price < 0) {
@@ -173,7 +172,7 @@ $unitPrice = (float) $product->price;
                         $item->components()->create([
                             'flower_name' => $flowerVariant->product->name,
                             'color_name' => $flowerVariant->color->name,
-                            'size_name' => $flowerVariant->size->name,
+                            'size_name' => $flowerVariant->size,
                             'unit_price' => $componentPrice,
                             'quantity' => $componentQuantity,
                             'subtotal' => $componentPrice * $componentQuantity,

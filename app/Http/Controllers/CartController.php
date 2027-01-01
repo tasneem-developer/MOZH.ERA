@@ -23,10 +23,8 @@ class CartController extends Controller
             'items.product.images',
             'items.productVariant.product',
             'items.productVariant.color',
-            'items.productVariant.size',
-            'items.customDesign.flowers.flowerVariant.product',
-            'items.customDesign.flowers.flowerVariant.color',
-            'items.customDesign.flowers.flowerVariant.size',
+            'items.customDesign.flowers.flowerVariant.productColor.product',
+            'items.customDesign.flowers.flowerVariant.productColor.color',
             'items.customDesign.wrappingType',
             'items.customDesign.wrappingColor',
         ]);
@@ -44,35 +42,44 @@ class CartController extends Controller
             'quantity' => 'required|integer|min:1',
         ]);
 
-        // يجب اختيار نوع واحد فقط من العناصر
-        $typesCount = collect([
-            $data['product_id'] ?? null,
-            $data['custom_design_id'] ?? null,
-        ])->filter()->count();
+        $productId = $data['product_id'] ?? null;
+        $variantId = $data['product_variant_id'] ?? null;
+        $customDesignId = $data['custom_design_id'] ?? null;
 
-        if ($typesCount !== 1) {
+        if (
+            ($productId !== null && $customDesignId !== null) ||
+            ($productId === null && $customDesignId === null)
+        ) {
             return back()->withErrors([
-                'product_id' => 'اختيار عنصر واحد فقط مطلوب.',
+                'product_id' => 'يجب اختيار منتج واحد أو تصميم باقة مخصص واحد.',
             ]);
         }
 
         // التحقق من الوردة المفردة أو الباقة الجاهزة
-        if (!empty($data['product_id'])) {
+        if ($productId !== null) {
             $product = Product::where('is_active', true)
-                ->findOrFail($data['product_id']);
+                ->findOrFail($productId);
 
             if ($product->product_type === 'single') {
-                if (empty($data['product_variant_id'])) {
+                if ($variantId === null) {
                     return back()->withErrors([
                         'product_variant_id' => 'يرجى اختيار اللون والحجم.',
                     ]);
                 }
 
-                $variant = ProductVariant::where('product_id', $product->id)
+                $variant = ProductVariant::whereHas('productColor', function ($query) use ($product) {
+                    $query->where('product_id', $product->id);
+                })
                     ->where('is_available', true)
-                    ->findOrFail($data['product_variant_id']);
+                    ->find($variantId);
+
+                if (!$variant) {
+                    return back()->withErrors([
+                        'product_variant_id' => 'اللون والمقاس المختاران غير متاحين لهذا المنتج.',
+                    ]);
+                }
             } else {
-                if (!empty($data['product_variant_id'])) {
+                if ($variantId !== null) {
                     return back()->withErrors([
                         'product_variant_id' => 'الباقة الجاهزة لا تحتاج إلى اختيار نسخة.',
                     ]);
@@ -81,9 +88,15 @@ class CartController extends Controller
         }
 
         // التحقق من التصميم المخصص
-        if (!empty($data['custom_design_id'])) {
+        if ($customDesignId !== null) {
+            if ($variantId !== null) {
+                return back()->withErrors([
+                    'product_variant_id' => 'تصميم الباقة المخصصة لا يحتاج إلى اختيار نسخة.',
+                ]);
+            }
+
             $design = \App\Models\CustomBouquetDesign::where('user_id', Auth::id())
-                ->findOrFail($data['custom_design_id']);
+                ->findOrFail($customDesignId);
         }
 
         $cart = Cart::firstOrCreate([

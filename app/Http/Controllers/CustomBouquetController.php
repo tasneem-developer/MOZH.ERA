@@ -4,11 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Cart;
 use App\Models\Color;
-use App\Models\Size;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\WrappingType;
-use App\Models\WrappingColor;
 use App\Models\CustomBouquetDesign;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -23,11 +21,15 @@ class CustomBouquetController extends Controller
             ->where('is_active', true)
             ->with(['variants' => fn ($query) => $query
                 ->where('is_available', true)
-                ->with(['color', 'size'])])
+                ->with('productColor.color')])
             ->get();
 
-        $wrappingTypes = WrappingType::where('is_active', true)->get();
-        $wrappingColors = WrappingColor::where('is_active', true)->get();
+        $wrappingTypes = WrappingType::where('is_active', true)
+            ->with(['colors' => fn ($query) => $query->where('colors.is_active', true)])
+            ->get();
+        $wrappingColors = Color::where('is_active', true)
+            ->whereHas('wrappingTypes', fn ($query) => $query->where('wrapping_types.is_active', true))
+            ->get();
 
         return view('custom-bouquet.create', compact(
             'flowers',
@@ -44,7 +46,7 @@ class CustomBouquetController extends Controller
             'flowers.*.variant_id' => 'required|distinct|exists:product_variants,id',
             'flowers.*.quantity' => 'required|integer|min:1',
             'wrapping_type_id' => 'required|exists:wrapping_types,id',
-            'wrapping_color_id' => 'required|exists:wrapping_colors,id',
+            'wrapping_color_id' => 'required|exists:colors,id',
         ]);
 
         DB::transaction(function () use ($data) {
@@ -58,16 +60,26 @@ class CustomBouquetController extends Controller
             $wrappingType = WrappingType::where('is_active', true)
                 ->findOrFail($data['wrapping_type_id']);
 
-            $wrappingColor = WrappingColor::where('is_active', true)
+            $wrappingColor = Color::where('is_active', true)
                 ->findOrFail($data['wrapping_color_id']);
+
+            abort_unless(
+                $wrappingType->colors()
+                    ->where('colors.id', $wrappingColor->id)
+                    ->where('colors.is_active', true)
+                    ->exists(),
+                422,
+                'لون التغليف غير متاح لهذا النوع.'
+            );
 
             $totalFlowersPrice = 0;
             $selectedFlowers = [];
+            $selectedVariants = [];
 
             foreach ($data['flowers'] as $flower) {
 
                 $variant = ProductVariant::where('is_available', true)
-                    ->with(['product', 'color', 'size'])
+                    ->with(['product', 'color'])
                     ->findOrFail($flower['variant_id']);
 
                 if (
@@ -82,6 +94,7 @@ class CustomBouquetController extends Controller
                 $subtotal = $variant->price * $quantity;
 
                 $selectedFlowers[$variant->id] = $quantity;
+                $selectedVariants[$variant->id] = $variant;
                 $totalFlowersPrice += $subtotal;
             }
 
@@ -132,8 +145,7 @@ class CustomBouquetController extends Controller
             // حفظ تفاصيل الورود
             foreach ($data['flowers'] as $flower) {
 
-                $variant = ProductVariant::with(['product', 'color', 'size'])
-                    ->findOrFail($flower['variant_id']);
+                $variant = $selectedVariants[$flower['variant_id']];
 
                 $quantity = (int) $flower['quantity'];
                 $subtotal = $variant->price * $quantity;
@@ -142,7 +154,7 @@ class CustomBouquetController extends Controller
                     'flower_variant_id' => $variant->id,
                     'flower_name' => $variant->product->name,
                     'color_name' => $variant->color->name,
-                    'size_name' => $variant->size->name,
+                    'size_name' => $variant->size,
                     'unit_price' => $variant->price,
                     'quantity' => $quantity,
                     'subtotal' => $subtotal,

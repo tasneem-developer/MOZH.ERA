@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\User;
-use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class DashboardController extends Controller
@@ -38,26 +37,41 @@ class DashboardController extends Controller
 
         // المبيعات خلال آخر ستة أشهر
         $startMonth = now()->startOfMonth()->subMonths(5);
-
-        $salesRecords = Order::query()
-            ->selectRaw("DATE_FORMAT(created_at, '%Y-%m') as month, SUM(total_amount) as total")
-            ->where('payment_status', 'paid')
-            ->where('order_status', '!=', 'cancelled')
-            ->where('created_at', '>=', $startMonth)
-            ->groupBy('month')
-            ->pluck('total', 'month');
+        $endMonth = now()->endOfMonth();
 
         $monthlySales = [
             'labels' => [],
             'values' => [],
         ];
 
+        $monthlyTotals = array_fill_keys(
+            collect(range(0, 5))
+                ->map(fn ($offset) => $startMonth->copy()->addMonths($offset)->format('Y-m'))
+                ->all(),
+            0
+        );
+
+        $salesRecords = Order::query()
+            ->select(['created_at', 'total_amount'])
+            ->where('payment_status', 'paid')
+            ->where('order_status', '!=', 'cancelled')
+            ->whereBetween('created_at', [$startMonth, $endMonth])
+            ->get();
+
+        foreach ($salesRecords as $record) {
+            $key = $record->created_at->format('Y-m');
+
+            if (array_key_exists($key, $monthlyTotals)) {
+                $monthlyTotals[$key] += (float) $record->total_amount;
+            }
+        }
+
         for ($i = 0; $i < 6; $i++) {
             $month = $startMonth->copy()->addMonths($i);
             $key = $month->format('Y-m');
 
             $monthlySales['labels'][] = $month->format('m/Y');
-            $monthlySales['values'][] = (float) ($salesRecords[$key] ?? 0);
+            $monthlySales['values'][] = (float) $monthlyTotals[$key];
         }
 
         // توزيع الطلبات حسب الحالة

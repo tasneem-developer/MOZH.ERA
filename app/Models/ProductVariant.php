@@ -6,6 +6,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOneThrough;
 
 class ProductVariant extends Model
 {
@@ -22,6 +23,30 @@ class ProductVariant extends Model
     public function productColor(): BelongsTo
     {
         return $this->belongsTo(ProductColor::class);
+    }
+
+    public function product(): HasOneThrough
+    {
+        return $this->hasOneThrough(
+            Product::class,
+            ProductColor::class,
+            'id',
+            'id',
+            'product_color_id',
+            'product_id'
+        );
+    }
+
+    public function color(): HasOneThrough
+    {
+        return $this->hasOneThrough(
+            Color::class,
+            ProductColor::class,
+            'id',
+            'id',
+            'product_color_id',
+            'color_id'
+        );
     }
 
     public function readyBouquetItems(): HasMany

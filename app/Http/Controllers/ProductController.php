@@ -13,7 +13,7 @@ class ProductController extends Controller
     public function index(Request $request)
     {
         $query = Product::where('is_active', true)
-            ->with(['images', 'variants.color', 'variants.size', 'category']);
+            ->with(['images', 'variants.productColor.color', 'category']);
 
         if ($request->filled('category')) {
             $query->where('category_id', $request->category);
@@ -31,7 +31,7 @@ class ProductController extends Controller
     {
         abort_unless($product->is_active, 404);
 
-        $product->load(['images', 'variants.color', 'variants.size', 'category']);
+        $product->load(['images', 'variants.productColor.color', 'category']);
 
         return view('products.show', compact('product'));
     }
